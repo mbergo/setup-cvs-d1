@@ -1,5 +1,11 @@
 # Setup CVS-D1
 
+> **Note: adapter training (LoRA) is disabled in this setup because of time constraints.** The model is served as
+> published. When time allows, training a small adapter on a few hundred of our own questions is a job of a few GPU
+> hours, at almost no cost next to the serving machines, and in this project's measurements such adapters added
+> between 5 and 17 points of accuracy on this kind of task (the exact gain for this base is not measured yet).
+> The `training` branch of this repository holds the ready-to-run version.
+
 This page takes you from nothing to a running CVS-D1 on Google Cloud, one small step at a time, with what you type,
 what you should see after it, and how long it takes. It assumes you have never deployed a model before. If a word is
 new, the first section explains it.
@@ -13,8 +19,7 @@ new, the first section explains it.
 - **The base** is which Gemma 4 size you use: `gemma-4-e4b` (small, fast, the default), `gemma-4-12b` (bigger),
   `gemma-4-26b-a4b` (biggest). All three fit on the machine we use.
 - **The model is used as published.** No training is involved: the base answers from what it already knows, and on
-  the project's test of 398 questions the small base gets 86.9% right that way. (Training an extra layer on your own
-  questions is possible later; it is described in `REFERENCE.md`, not here.)
+  the project's test of 398 questions the small base gets 86.9% right that way.
 - **The image** is a box with our software, the weights, and everything they need, built once and reused.
 - **A machine** is one computer with one GPU (the chip that runs the model). One machine serves one copy of the model.
 - **The endpoint** is the front door. You send requests to one address; Google spreads them over the machines
@@ -94,7 +99,7 @@ You see `Operation ... finished successfully`.
 Creates the shelf where the image will be stored. First time: `Created repository [cvs-d1]`. Next times: nothing,
 it already exists.
 
-### D3. `[3/7] no training (TRAIN=0)` (0)
+### D3. `[3/7] no training` (0)
 
 Prints one line and moves on. The model is used as published.
 
@@ -172,7 +177,7 @@ bash deploy.sh down
 Machines are billed every hour they are on, busy or idle. You see `undeploying ...`, `deleting endpoint ...`,
 `deleting model ...`, then `[down] done`.
 
-## Other sizes, other regions, training, weights from a bucket
+## Other sizes, other regions, weights from a bucket
 
 All of that is a variable at the top of `deploy.sh` and is explained in [`REFERENCE.md`](REFERENCE.md). The default
 run above needs none of it.

@@ -7,7 +7,7 @@
 # What comes up:
 #   - one Vertex AI endpoint (the load balancer in front; Google runs it, nothing to size)
 #   - MIN_REPLICAS to MAX_REPLICAS machines behind it, each with one GPU, added and removed by GPU load
-#   - the cvs-d1 server with the Gemma 4 base BASE, zero-shot (no adapter) unless TRAIN=1 produced one
+#   - the cvs-d1 server with the Gemma 4 base BASE, as published (no training)
 #
 # What it needs: gcloud logged in (gcloud auth login), a project with billing, and GPU quota in REGION for
 # MACHINE_TYPE. The server's source is the cvs-d1/ folder next to this script (cvs-d1/SOURCE_COMMIT says which commit).
@@ -37,11 +37,7 @@ GPU_TARGET=${GPU_TARGET:-60}                          # % of GPU busy time that 
 STARTUP_PERIOD=${STARTUP_PERIOD:-60}                  # seconds between startup checks; the model has 3 of them to load.
                                                       # 60 is enough for E4B on an A100; use 180 for gemma-4-26b-a4b
 
-TRAIN=${TRAIN:-0}                                     # 1 = train LoRAs first, on one machine with 8 x B200 (REFERENCE.md)
-TRAIN_DATA=${TRAIN_DATA:-}                            # local training file, one question per line (cvs-d1/docs/finetune.md)
-TRAIN_MACHINE=${TRAIN_MACHINE:-a4-highgpu-8g}         # the only machine with B200 on Google Cloud: 8 of them
-TRAIN_ACCELERATOR=${TRAIN_ACCELERATOR:-NVIDIA_B200}
-TRAIN_BASES=${TRAIN_BASES:-gemma-4-e4b gemma-4-12b gemma-4-26b-a4b}   # one per GPU, in parallel
+TRAIN=${TRAIN:-0}                                     # training is not in this branch (see the training branch)
 
 LOG_S3_ENDPOINT=${LOG_S3_ENDPOINT:-https://s3.sm4.tech}   # copy of the log: an S3-compatible endpoint and a bucket;
 LOG_S3_BUCKET=${LOG_S3_BUCKET:-main}                  # the keys come from AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY in the environment
@@ -50,11 +46,8 @@ LOG_S3_BUCKET=${LOG_S3_BUCKET:-main}                  # the keys come from AWS_A
 STAMP=$(date +%Y%m%d-%H%M%S)
 REPO_URL=$REGION-docker.pkg.dev/$PROJECT/$NAME
 IMAGE=$REPO_URL/cvs-d1-gemma:$BASE-$STAMP
-TRAIN_IMAGE=$REPO_URL/cvs-d1-train:$STAMP
-BUCKET=gs://$PROJECT-$NAME
 MODEL_ID=$NAME-$BASE-$STAMP
 LOG=$PWD/vertex-deploy-$STAMP.log
-case $TRAIN_DATA in "" | /*) ;; *) TRAIN_DATA=$PWD/$TRAIN_DATA ;; esac   # the script changes folder below
 
 # The Hugging Face repo of each base and the commit to bake: these are the three bases src/cvs_d1/engine/gemma4.py knows.
 # Checked on 2026-12-29; the build stops if the repo's main branch moved past this commit, so a new model is reviewed first.
@@ -128,36 +121,13 @@ if ! gcloud artifacts repositories describe "$NAME" --location "$REGION" --proje
   gcloud artifacts repositories create "$NAME" --location "$REGION" --repository-format docker --project "$PROJECT"
 fi
 
-# ------------------------------------------------------------------------------------- 3. optional training
-# One Vertex custom job on a machine with 8 B200: one LoRA per GPU for each base in TRAIN_BASES (docs/finetune.md).
-# The job reads the training file from the bucket and writes runs/ and reports/ back to it. If the job fails, the
-# script says so and goes on: the endpoint then serves the bare base (reports/competitors/eval_local: 86.9% for E4B).
-ADAPTER_URI=
+# -------------------------------------------------------------------------------------------- 3. training
+# This branch serves the base as published. Training an adapter first lives in the `training` branch of this repository.
 if [ "$TRAIN" = 1 ]; then
-  echo "[3/7] training on $TRAIN_MACHINE (8 x B200): $TRAIN_BASES"
-  [ -f "$TRAIN_DATA" ] || { echo "TRAIN_DATA must be a local file (got '$TRAIN_DATA')" >&2; exit 64; }
-  if ! gcloud storage buckets describe "$BUCKET" --project "$PROJECT" > /dev/null 2>&1; then
-    gcloud storage buckets create "$BUCKET" --location "$REGION" --project "$PROJECT"
-  fi
-  gcloud storage cp "$TRAIN_DATA" "$BUCKET/train/$STAMP/$(basename "$TRAIN_DATA")" --project "$PROJECT"
-  gcloud builds submit --config deploy/cloudbuild.train.yaml --substitutions "_IMAGE=$TRAIN_IMAGE" --project "$PROJECT"
-  JOB=$(gcloud ai custom-jobs create --region "$REGION" --project "$PROJECT" --display-name "$NAME-train-$STAMP" \
-    --worker-pool-spec "replica-count=1,machine-type=$TRAIN_MACHINE,accelerator-type=$TRAIN_ACCELERATOR,accelerator-count=8,container-image-uri=$TRAIN_IMAGE" \
-    --args "$BUCKET/train/$STAMP/$(basename "$TRAIN_DATA"),$BUCKET/out/$STAMP,$TRAIN_BASES" \
-    --format 'value(name)')
-  echo "training job $JOB; streaming its log (this takes hours)"
-  gcloud ai custom-jobs stream-logs "$JOB" --region "$REGION" --project "$PROJECT" || true
-  STATE=$(gcloud ai custom-jobs describe "$JOB" --region "$REGION" --project "$PROJECT" --format 'value(state)')
-  if [ "$STATE" = JOB_STATE_SUCCEEDED ] && gcloud storage ls "$BUCKET/out/$STAMP/runs/lora_$BASE/adapter/adapter_config.json" > /dev/null 2>&1; then
-    ADAPTER_URI=$BUCKET/out/$STAMP/runs/lora_$BASE/adapter
-    echo "training done: the endpoint will serve the adapter $ADAPTER_URI"
-  else
-    echo "TRAINING DID NOT PRODUCE AN ADAPTER FOR $BASE (job state $STATE): serving the bare base instead"
-    echo "the job's own log is in $BUCKET/out/$STAMP/ and in the Vertex AI console under Training > Custom jobs"
-  fi
-else
-  echo "[3/7] no training (TRAIN=0): the endpoint serves the base $BASE as published"
+  echo "TRAIN=1 is not available in this branch: use the training branch of the repository" >&2
+  exit 64
 fi
+echo "[3/7] no training: the endpoint serves the base $BASE as published"
 
 # -------------------------------------------------------------------------------------- 4. serving image
 # Three ways to get the image, in order of preference:
@@ -182,7 +152,6 @@ fi
 # Vertex forwards each request to /v1/systemone (Jev's API, docs/api.md) and checks /health on port 8000.
 # Vertex's own login protects the endpoint, so the container runs open (CVS_D1_ALLOW_OPEN=1).
 # The startup check gives the server time to load the model before health checks begin.
-# With an adapter, --artifact-uri makes Vertex copy that folder and hand it to the server (deploy/entrypoint-gemma.sh).
 echo "[5/7] uploading model $MODEL_ID"
 gcloud ai models upload --region "$REGION" --project "$PROJECT" --model-id "$MODEL_ID" --display-name "$MODEL_ID" \
   --container-image-uri "$IMAGE" --container-ports 8000 \
@@ -190,8 +159,7 @@ gcloud ai models upload --region "$REGION" --project "$PROJECT" --model-id "$MOD
   --container-env-vars CVS_D1_ALLOW_OPEN=1 \
   --container-startup-probe-exec "curl,-fs,http://localhost:8000/health" \
   --container-startup-probe-period-seconds "$STARTUP_PERIOD" --container-startup-probe-timeout-seconds 10 \
-  --container-deployment-timeout-seconds 3600 \
-  ${ADAPTER_URI:+--artifact-uri "$ADAPTER_URI"}
+  --container-deployment-timeout-seconds 3600
 
 # --------------------------------------------------------------------------------------- 6. the endpoint
 echo "[6/7] endpoint $NAME"
