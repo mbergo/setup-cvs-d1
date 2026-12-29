@@ -96,6 +96,7 @@ endpoint down when the work is done. The image build is a few dollars of Cloud B
 | step 7: `NO GPU QUOTA` | no GPU quota for any machine that fits the base, in the region | `bash deploy.sh quotas` shows what there is; request more in the console (IAM & Admin > Quotas), run again |
 | step 5: `the ready-made image was refused` | the project may not pull images from another project | nothing: the script builds the image inside the project and goes on (20 to 60 min) |
 | step 5: `Service Agent ... does not have permission` | the Vertex service account cannot read the image repository | step 2 grants it; run again. If it persists, your account lacks the right to change the repository's permissions |
+| step 7: `FAILED_TO_DEPLOY ... Machine type temporarily unavailable` | Google has no free machine of that type in the region at this moment (seen for real on 2026-12-29 with `g2-standard-12` in `us-central1`) | run again in a few minutes, or with another `REGION`; nothing was created, nothing is billed |
 | step 7: `THE MACHINE DID NOT COME UP IN TIME` | Google found no free machine of that type in the region within about 70 minutes | run again later, or with another `REGION`; the console shows the deployment's state |
 | step 7: `Model server exited unexpectedly` or deployment timeout | the server did not answer `/health` in time | raise `STARTUP_PERIOD` (180 for the 26B); read the container log below |
 | the test request returns 401 | the token expired or the account has no `aiplatform.user` role | run again; it fetches a fresh token |
@@ -111,4 +112,7 @@ Container logs: `gcloud logging read 'resource.type=aiplatform.googleapis.com/En
   2026-12-29.
 - Run for real on 2026-12-29 against a project without GPU quota: the image built (40 min) and the quota check works.
   The model upload first failed on the service agent's permission, which step 2 now grants.
-- Not yet proven: a machine with a GPU starting under Vertex AI. The first run with quota is that test.
+- Second real run, 2026-12-29, with L4 quota: steps 5 and 6 passed (model registered from the ready-made image, endpoint
+  created), step 7 picked the L4 by quota and Google answered after 35 minutes that no `g2-standard-12` was available in
+  `us-central1` at that moment. Nothing was left running.
+- Not yet proven: a machine with a GPU starting under Vertex AI and answering a request.
