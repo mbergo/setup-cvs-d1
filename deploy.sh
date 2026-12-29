@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # cvs-d1 on Vertex AI, in one pass. Plain gcloud, top to bottom.
 #
-#   bash deploy.sh          # build the image, upload the model, deploy it behind one endpoint
+#   bash deploy.sh          # upload the model, deploy it behind one endpoint on the GPUs the project has quota for
+#   bash deploy.sh quotas   # print the GPU quotas of the project in REGION, and stop
 #   bash deploy.sh down     # undeploy, delete the endpoint and the models (the images stay)
 #
 # What comes up:
@@ -29,8 +30,8 @@ PREBUILT_IMAGE=${PREBUILT_IMAGE:-us-central1-docker.pkg.dev/pinot01/cvs-d1/cvs-d
 WEIGHTS_BUCKET=${WEIGHTS_BUCKET:-}                    # plan B when Hugging Face is unreachable: gs://bucket/folder holding
                                                       # the base's files (REFERENCE.md); builds the image from them
 
-MACHINE_TYPE=${MACHINE_TYPE:-a2-ultragpu-1g}          # 1 x A100 80 GB: fits all three bases
-ACCELERATOR=${ACCELERATOR:-nvidia-a100-80gb}          # must match MACHINE_TYPE (a3-highgpu-1g: nvidia-h100-80gb)
+MACHINE_TYPE=${MACHINE_TYPE:-a2-ultragpu-1g}          # 1 x A100 80 GB: fits all three bases. If the project has no quota
+ACCELERATOR=${ACCELERATOR:-nvidia-a100-80gb}          # for it, step 7 falls back to another GPU with quota (see there)
 MIN_REPLICAS=${MIN_REPLICAS:-1}                       # machines always on. For a big batch, set it equal to MAX_REPLICAS:
 MAX_REPLICAS=${MAX_REPLICAS:-8}                       # a new machine takes minutes to join, the batch would wait for it
 GPU_TARGET=${GPU_TARGET:-60}                          # % of GPU busy time that makes the endpoint add a machine
@@ -86,6 +87,26 @@ ACCOUNT=$(gcloud auth list --filter=status:ACTIVE --format='value(account)')
 [ -n "$ACCOUNT" ] || { echo "not logged in: gcloud auth login" >&2; exit 64; }
 echo "logged in as $ACCOUNT"
 
+# How many GPUs of one kind this project may run in REGION for serving (0 when none). Google's name for each kind is
+# custom_model_serving_nvidia_<gpu>_gpus; the console shows the same names under IAM & Admin > Quotas.
+quota() {
+  gcloud alpha services quota list --service=aiplatform.googleapis.com --consumer="projects/$PROJECT" \
+    --flatten='consumerQuotaLimits[].quotaBuckets[]' --format='value(consumerQuotaLimits.quotaBuckets.effectiveLimit)' \
+    --filter="metric:aiplatform.googleapis.com/custom_model_serving_$1 AND consumerQuotaLimits.quotaBuckets.dimensions.region=$REGION" \
+    2> /dev/null | head -n 1 | grep -E '^[0-9]+$' || echo 0
+}
+
+if [ "${1:-}" = quotas ]; then
+  echo "GPU quotas of $PROJECT in $REGION (machines you may run at once, one GPU each):"
+  echo "  A100 80 GB  (a2-ultragpu-1g):  $(quota nvidia_a100_80gb_gpus)"
+  echo "  H100 80 GB  (a3-highgpu-1g):   $(quota nvidia_h100_gpus)"
+  echo "  A100 40 GB  (a2-highgpu-1g):   $(quota nvidia_a100_gpus)"
+  echo "  L4 24 GB    (g2-standard-12):  $(quota nvidia_l4_gpus)   (E4B only)"
+  echo "  B200 (training, a4-highgpu-8g): $(gcloud alpha services quota list --service=aiplatform.googleapis.com --consumer="projects/$PROJECT" --flatten='consumerQuotaLimits[].quotaBuckets[]' --format='value(consumerQuotaLimits.quotaBuckets.effectiveLimit)' --filter="metric:aiplatform.googleapis.com/custom_model_training_nvidia_b200_gpus AND consumerQuotaLimits.quotaBuckets.dimensions.region=$REGION" 2> /dev/null | head -n 1 | grep -E '^[0-9]+$' || echo 0)"
+  echo "Request more: console > IAM & Admin > Quotas, filter custom_model_serving_nvidia_a100_80gb_gpus, region $REGION."
+  exit 0
+fi
+
 # ------------------------------------------------------------------------------------------------- 0. source
 # Everything the images need is in cvs-d1/: the server's code, its container files, the 398-question preflight set.
 cd cvs-d1
@@ -120,6 +141,13 @@ echo "[2/7] Artifact Registry repository $REPO_URL"
 if ! gcloud artifacts repositories describe "$NAME" --location "$REGION" --project "$PROJECT" > /dev/null 2>&1; then
   gcloud artifacts repositories create "$NAME" --location "$REGION" --repository-format docker --project "$PROJECT"
 fi
+# Vertex AI pulls images with its own service account; it needs to exist and to be allowed to read this repository.
+# (A fresh project has neither: the first real run stopped at step 5 without these two lines.)
+PROJECT_NUMBER=$(gcloud projects describe "$PROJECT" --format 'value(projectNumber)')
+gcloud beta services identity create --service aiplatform.googleapis.com --project "$PROJECT" > /dev/null 2>&1 || true
+gcloud artifacts repositories add-iam-policy-binding "$NAME" --location "$REGION" --project "$PROJECT" \
+  --member "serviceAccount:service-$PROJECT_NUMBER@gcp-sa-aiplatform.iam.gserviceaccount.com" \
+  --role roles/artifactregistry.reader > /dev/null
 
 # -------------------------------------------------------------------------------------------- 3. training
 # This branch serves the base as published. Training an adapter first lives in the `training` branch of this repository.
@@ -176,6 +204,34 @@ OLD_DEPLOYED=$(gcloud ai endpoints describe "$ENDPOINT" --region "$REGION" --pro
 # $MIN_REPLICAS to $MAX_REPLICAS machines of $MACHINE_TYPE, one GPU each, scaled on GPU busy time.
 # --traffic-split 0=100 sends all traffic to the model being deployed. If this step fails with a quota message,
 # the project has no GPU quota in $REGION yet: request it in the console (IAM & Admin > Quotas) and run again.
+# Which GPU: the configured one if the project has quota for it in REGION; otherwise the first of the fallbacks that
+# has quota and fits the base (L4 24 GB and A100 40 GB take only the E4B and the 12B respectively). MAX_REPLICAS is
+# capped by the quota. With no quota anywhere, stop here and say what to request: nothing was created in this step.
+echo "[7/7] checking GPU quota in $REGION"
+if [ "$ACCELERATOR" = nvidia-a100-80gb ]; then QUOTA=$(quota nvidia_a100_80gb_gpus)
+elif [ "$ACCELERATOR" = nvidia-h100-80gb ]; then QUOTA=$(quota nvidia_h100_gpus)
+elif [ "$ACCELERATOR" = nvidia-tesla-a100 ]; then QUOTA=$(quota nvidia_a100_gpus)
+elif [ "$ACCELERATOR" = nvidia-l4 ]; then QUOTA=$(quota nvidia_l4_gpus)
+else QUOTA=$MAX_REPLICAS   # a GPU this script does not know how to look up: trust the settings
+fi
+if [ "$QUOTA" = 0 ]; then
+  echo "no quota for $ACCELERATOR; looking for another GPU with quota"
+  if   [ "$(quota nvidia_a100_80gb_gpus)" != 0 ]; then MACHINE_TYPE=a2-ultragpu-1g; ACCELERATOR=nvidia-a100-80gb; QUOTA=$(quota nvidia_a100_80gb_gpus)
+  elif [ "$(quota nvidia_h100_gpus)" != 0 ]; then MACHINE_TYPE=a3-highgpu-1g; ACCELERATOR=nvidia-h100-80gb; QUOTA=$(quota nvidia_h100_gpus)
+  elif [ "$(quota nvidia_a100_gpus)" != 0 ] && [ "$BASE" != gemma-4-26b-a4b ]; then MACHINE_TYPE=a2-highgpu-1g; ACCELERATOR=nvidia-tesla-a100; QUOTA=$(quota nvidia_a100_gpus)
+  elif [ "$(quota nvidia_l4_gpus)" != 0 ] && [ "$BASE" = gemma-4-e4b ]; then MACHINE_TYPE=g2-standard-12; ACCELERATOR=nvidia-l4; QUOTA=$(quota nvidia_l4_gpus)
+  else
+    echo "NO GPU QUOTA in $REGION for any machine that fits $BASE. Request it (console > IAM & Admin > Quotas," >&2
+    echo "filter custom_model_serving_nvidia_a100_80gb_gpus, region $REGION), then run this script again." >&2
+    echo "Everything up to here is kept; the endpoint has no machines yet." >&2
+    exit 1
+  fi
+fi
+if [ "$QUOTA" -lt "$MAX_REPLICAS" ]; then
+  echo "quota allows $QUOTA x $ACCELERATOR: MAX_REPLICAS lowered from $MAX_REPLICAS to $QUOTA"
+  MAX_REPLICAS=$QUOTA
+fi
+if [ "$MIN_REPLICAS" -gt "$MAX_REPLICAS" ]; then MIN_REPLICAS=$MAX_REPLICAS; fi
 echo "[7/7] deploying $MIN_REPLICAS to $MAX_REPLICAS x $MACHINE_TYPE ($ACCELERATOR) behind endpoint $ENDPOINT"
 gcloud ai endpoints deploy-model "$ENDPOINT" --region "$REGION" --project "$PROJECT" \
   --model "$MODEL_ID" --display-name "$MODEL_ID" \

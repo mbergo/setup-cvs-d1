@@ -28,6 +28,7 @@ BUILD=1 bash deploy.sh         # same, building the image in your own project
 BASE=gemma-4-12b bash deploy.sh                          # other bases are always built (20 to 60 min)
 BASE=gemma-4-26b-a4b STARTUP_PERIOD=180 bash deploy.sh
 MIN_REPLICAS=8 bash deploy.sh  # all 8 machines on from the start, for a big batch
+bash deploy.sh quotas          # GPU quotas of the project in REGION: what the deploy can use right now
 bash deploy.sh down            # undeploy, delete the endpoint and the models; images stay
 ```
 
@@ -38,8 +39,8 @@ Every setting is a variable at the top of the script; export it or edit it there
 | `PROJECT` | gcloud's current project | Google Cloud project |
 | `REGION` | `us-central1` | region of everything |
 | `BASE` | `gemma-4-e4b` | `gemma-4-e4b`, `gemma-4-12b` or `gemma-4-26b-a4b` |
-| `MACHINE_TYPE` / `ACCELERATOR` | `a2-ultragpu-1g` / `nvidia-a100-80gb` | one GPU per machine; `a3-highgpu-1g` / `nvidia-h100-80gb` for H100 |
-| `MIN_REPLICAS` / `MAX_REPLICAS` | 1 / 8 | machines always on / at most |
+| `MACHINE_TYPE` / `ACCELERATOR` | `a2-ultragpu-1g` / `nvidia-a100-80gb` | one GPU per machine; without quota for it, step 7 falls back to H100, A100 40 GB or L4 (E4B only), whichever has quota |
+| `MIN_REPLICAS` / `MAX_REPLICAS` | 1 / 8 | machines always on / at most; `MAX_REPLICAS` is capped by the quota |
 | `GPU_TARGET` | 60 | % GPU busy time that adds a machine |
 | `STARTUP_PERIOD` | 60 | seconds between startup checks; 3 checks to load the model. 180 for the 26B |
 | `BUILD` | 0 | 0 uses the ready-made public image (E4B); 1 builds the image in your project from Hugging Face |
@@ -92,7 +93,8 @@ endpoint down when the work is done. The image build is a few dollars of Cloud B
 | `PERMISSION_DENIED` enabling APIs or creating things | the account lacks Owner/Editor on the project | ask the project owner for the role |
 | step 4: `main moved: review the new revision` | the Hugging Face repo changed since the pinned commit | check the new commit on huggingface.co, update `GEMMA_REVISION` in the script and in `cvs-d1/deploy/Dockerfile.gemma` |
 | step 4: build `TIMEOUT` | the download or build took over 2 hours | run again; the layers before the model are cached |
-| step 7: `quota` in the message | no GPU quota for the machine type in the region | request it in the console (IAM & Admin > Quotas), run again |
+| step 7: `NO GPU QUOTA` | no GPU quota for any machine that fits the base, in the region | `bash deploy.sh quotas` shows what there is; request more in the console (IAM & Admin > Quotas), run again |
+| step 5: `Service Agent ... does not have permission` | the Vertex service account cannot read the image repository | step 2 grants it; run again. If it persists, your account lacks the right to change the repository's permissions |
 | step 7: `Model server exited unexpectedly` or deployment timeout | the server did not answer `/health` in time | raise `STARTUP_PERIOD` (180 for the 26B); read the container log below |
 | the test request returns 401 | the token expired or the account has no `aiplatform.user` role | run again; it fetches a fresh token |
 | the test request returns 404 | the endpoint is not in `REGION`, or the model is still starting | wait a minute and retry the printed `curl` |
@@ -105,4 +107,6 @@ Container logs: `gcloud logging read 'resource.type=aiplatform.googleapis.com/En
   (custom container requirements, machine types, `rawPredict`, `deployModel`, `models.upload`).
 - The Hugging Face repos of the three bases are public (no licence gate, no token) and the pinned commits were current on
   2026-12-29.
-- Not yet proven: a real run with GPU quota. The first run with quota is the test; see the table above.
+- Run for real on 2026-12-29 against a project without GPU quota: the image built (40 min) and the quota check works.
+  The model upload first failed on the service agent's permission, which step 2 now grants.
+- Not yet proven: a machine with a GPU starting under Vertex AI. The first run with quota is that test.

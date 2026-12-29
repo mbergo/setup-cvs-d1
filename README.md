@@ -48,7 +48,15 @@ If the project already exists, you only need step 5, and the role **Owner** or *
 3. Pick the row for the region you will use (`us-central1` unless you change it) and tick its box.
 4. Click **Edit quotas** (top right). Type `8` as the new value (one GPU per machine, 8 machines), a one-line reason
    ("serving a decision model on Vertex AI"), your phone, then **Submit request**.
-5. Google answers by email. Until it says "granted", stop after step D7 below with a quota message; that is expected.
+5. Google answers by email. To see what the project has right now, from inside the repository folder (Part C):
+
+   ```bash
+   bash deploy.sh quotas
+   ```
+
+   It prints one line per GPU type with the number of machines allowed. The deploy uses the first type that has quota
+   and never asks for more machines than the quota allows; with zero everywhere it stops at step D7 and says what to
+   request.
 
 ### A3. A terminal with `git` and `gcloud` (10 min)
 
@@ -117,14 +125,16 @@ Registers the image as a Vertex AI model. You see `Waiting for operation ...` an
 Creates the front door. First time: `Created Vertex AI endpoint`. The script then prints `endpoint id` followed by a
 long number. That number is the address you will call.
 
-### D7. `[7/7] deploying 1 to 8 x a2-ultragpu-1g` (10 to 25 min)
+### D7. `[7/7] checking GPU quota` then `deploying 1 to N x <machine>` (10 to 25 min)
 
-Starts the first machine and loads the model onto its GPU. You see `Waiting for operation ...` for a long time, then
+First the script reads the project's GPU quota and prints which GPU it will use and how many machines at most
+(the A100 80 GB if the project may run it; otherwise the first of H100, A100 40 GB, L4 that has quota). Then it
+starts the first machine and loads the model onto its GPU: `Waiting for operation ...` for a long time, then
 `Deployed a model to the endpoint`.
 
-**If this stage ends with an error that contains the word `quota`:** the project has no GPU quota yet (Part A2).
-Everything before it is kept. Request the quota, wait for Google's email, and run the same command again: it skips what
-exists and goes straight to the machines.
+**If it says `NO GPU QUOTA`:** the project has no GPU quota yet (Part A2). Everything before it is kept and no machine
+was created. Request the quota, wait for Google's email, and run the same command again: it skips what exists and goes
+straight to the machines.
 
 ### D8. The test request (seconds)
 
