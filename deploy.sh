@@ -248,12 +248,30 @@ if [ "$QUOTA" -lt "$MAX_REPLICAS" ]; then
 fi
 if [ "$MIN_REPLICAS" -gt "$MAX_REPLICAS" ]; then MIN_REPLICAS=$MAX_REPLICAS; fi
 echo "[7/7] deploying $MIN_REPLICAS to $MAX_REPLICAS x $MACHINE_TYPE ($ACCELERATOR) behind endpoint $ENDPOINT"
-gcloud ai endpoints deploy-model "$ENDPOINT" --region "$REGION" --project "$PROJECT" \
+# gcloud waits 30 minutes for this and then gives up, while Google keeps working for up to 60 (finding a machine with a
+# GPU can take that long). So when gcloud stops waiting, the script keeps checking the endpoint until the machine is in.
+if ! gcloud ai endpoints deploy-model "$ENDPOINT" --region "$REGION" --project "$PROJECT" \
   --model "$MODEL_ID" --display-name "$MODEL_ID" \
   --machine-type "$MACHINE_TYPE" --accelerator "type=$ACCELERATOR,count=1" \
   --min-replica-count "$MIN_REPLICAS" --max-replica-count "$MAX_REPLICAS" \
   --autoscaling-metric-specs "gpu-duty-cycle=$GPU_TARGET" \
-  --traffic-split 0=100
+  --traffic-split 0=100; then
+  echo "gcloud stopped waiting; Google is still deploying. Checking every minute, for up to 40 more minutes..."
+  for _ in $(seq 1 40); do
+    sleep 60
+    DEPLOYED=$(gcloud ai endpoints describe "$ENDPOINT" --region "$REGION" --project "$PROJECT" --format='value(deployedModels.id)' | tr ';' ' ')
+    for d in $DEPLOYED; do
+      case " $OLD_DEPLOYED " in *" $d "*) ;; *) echo "machine is in (deployed model $d)"; break 2 ;; esac
+    done
+    echo "$(date +%H:%M) still deploying"
+  done
+  NEW_DEPLOYED=$(gcloud ai endpoints describe "$ENDPOINT" --region "$REGION" --project "$PROJECT" --format='value(deployedModels.id)' | tr ';' ' ')
+  if [ "$NEW_DEPLOYED" = "$OLD_DEPLOYED" ]; then
+    echo "THE MACHINE DID NOT COME UP IN TIME. The region may have no $MACHINE_TYPE free right now: try again later, or" >&2
+    echo "another REGION. Vertex AI console > Online prediction > endpoint $NAME shows the deployment's state." >&2
+    exit 1
+  fi
+fi
 
 for deployed in $OLD_DEPLOYED; do
   echo "undeploying the previous model $deployed"

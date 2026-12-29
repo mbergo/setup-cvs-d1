@@ -125,12 +125,14 @@ minutes of build lines, then the upload again. Nothing to do on your side.
 Creates the front door. First time: `Created Vertex AI endpoint`. The script then prints `endpoint id` followed by a
 long number. That number is the address you will call.
 
-### D7. `[7/7] checking GPU quota` then `deploying 1 to N x <machine>` (10 to 25 min)
+### D7. `[7/7] checking GPU quota` then `deploying 1 to N x <machine>` (10 to 60 min)
 
 First the script reads the project's GPU quota and prints which GPU it will use and how many machines at most
 (the A100 80 GB if the project may run it; otherwise the first of H100, A100 40 GB, L4 that has quota). Then it
 starts the first machine and loads the model onto its GPU: `Waiting for operation ...` for a long time, then
-`Deployed a model to the endpoint`.
+`Deployed a model to the endpoint`. Finding a free GPU machine can take Google up to an hour; if the first wait runs
+out you see `gcloud stopped waiting; Google is still deploying` and the script keeps checking every minute. Only after
+40 more minutes does it give up, with `THE MACHINE DID NOT COME UP IN TIME`: then try again later or in another region.
 
 **If it says `NO GPU QUOTA`:** the project has no GPU quota yet (Part A2). Everything before it is kept and no machine
 was created. Request the quota, wait for Google's email, and run the same command again: it skips what exists and goes

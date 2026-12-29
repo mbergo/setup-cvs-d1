@@ -96,6 +96,7 @@ endpoint down when the work is done. The image build is a few dollars of Cloud B
 | step 7: `NO GPU QUOTA` | no GPU quota for any machine that fits the base, in the region | `bash deploy.sh quotas` shows what there is; request more in the console (IAM & Admin > Quotas), run again |
 | step 5: `the ready-made image was refused` | the project may not pull images from another project | nothing: the script builds the image inside the project and goes on (20 to 60 min) |
 | step 5: `Service Agent ... does not have permission` | the Vertex service account cannot read the image repository | step 2 grants it; run again. If it persists, your account lacks the right to change the repository's permissions |
+| step 7: `THE MACHINE DID NOT COME UP IN TIME` | Google found no free machine of that type in the region within about 70 minutes | run again later, or with another `REGION`; the console shows the deployment's state |
 | step 7: `Model server exited unexpectedly` or deployment timeout | the server did not answer `/health` in time | raise `STARTUP_PERIOD` (180 for the 26B); read the container log below |
 | the test request returns 401 | the token expired or the account has no `aiplatform.user` role | run again; it fetches a fresh token |
 | the test request returns 404 | the endpoint is not in `REGION`, or the model is still starting | wait a minute and retry the printed `curl` |
