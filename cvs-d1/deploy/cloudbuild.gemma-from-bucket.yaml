@@ -1,0 +1,30 @@
+# Cloud Build recipe for the serving image when the base's files come from a bucket of the project (plan B).
+#   gcloud builds submit --config deploy/cloudbuild.gemma-from-bucket.yaml \
+#     --substitutions _IMAGE=REGION-docker.pkg.dev/PROJECT/REPO/cvs-d1-gemma:TAG,_GEMMA_BASE=gemma-4-e4b,_WEIGHTS_BUCKET=gs://bucket/folder
+# Step 1 copies the folder into the build; step 2 bakes it into the image. Nothing is downloaded from outside Google.
+steps:
+  - name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: gcloud
+    args:
+      - storage
+      - cp
+      - --recursive
+      - ${_WEIGHTS_BUCKET}/*
+      - /workspace/weights/
+  - name: gcr.io/cloud-builders/docker
+    args:
+      - build
+      - --file=deploy/Dockerfile.gemma-from-bucket
+      - --build-arg=GEMMA_BASE=${_GEMMA_BASE}
+      - --tag=${_IMAGE}
+      - .
+images:
+  - ${_IMAGE}
+timeout: 7200s
+options:
+  machineType: E2_HIGHCPU_8
+  diskSizeGb: 300
+substitutions:
+  _GEMMA_BASE: gemma-4-e4b
+  _WEIGHTS_BUCKET: set-me-with---substitutions
+  _IMAGE: set-me-with---substitutions

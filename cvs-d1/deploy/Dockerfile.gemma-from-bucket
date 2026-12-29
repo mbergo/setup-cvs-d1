@@ -1,0 +1,28 @@
+# cvs-d1 server on a Gemma 4 base whose files were copied from a bucket (plan B of REFERENCE.md: no Hugging Face access).
+# Cloud Build (deploy/cloudbuild.gemma-from-bucket.yaml) puts the base's files in ./weights before building; they are baked
+# into /models/local and served from there. Same server, same ports and routes as deploy/Dockerfile.gemma.
+FROM nvidia/cuda:12.8.1-cudnn-runtime-ubuntu24.04
+
+ENV DEBIAN_FRONTEND=noninteractive PYTHONUNBUFFERED=1 UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy HF_HOME=/models
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl && rm -rf /var/lib/apt/lists/*
+COPY --from=ghcr.io/astral-sh/uv:0.11 /uv /uvx /usr/local/bin/
+
+WORKDIR /app
+COPY pyproject.toml uv.lock README.md README.pypi.md LICENSE ./
+RUN uv sync --frozen --no-dev --no-install-project --extra serve --extra gpu
+COPY src ./src
+RUN uv sync --frozen --no-dev --extra serve --extra gpu
+
+# the base's files, as downloaded from Hugging Face (config.json, the safetensors, the tokenizer files)
+ARG GEMMA_BASE=gemma-4-e4b
+COPY weights /models/local
+ENV CVS_D1_BASE=/models/local
+
+COPY deploy/entrypoint-gemma.sh /usr/local/bin/entrypoint-gemma.sh
+RUN chmod +x /usr/local/bin/entrypoint-gemma.sh && useradd --create-home --uid 10001 cvsd1 && chown -R cvsd1 /app /models
+USER cvsd1
+ENV HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 PORT=8000
+
+EXPOSE 8000
+HEALTHCHECK --interval=30s --timeout=5s --start-period=300s CMD curl -fs localhost:${PORT}/health || exit 1
+ENTRYPOINT ["entrypoint-gemma.sh"]

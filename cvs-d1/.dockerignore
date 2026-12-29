@@ -13,3 +13,4 @@
 !src/
 !weights/cvs_d1_4b/
 **/__pycache__
+!weights/
