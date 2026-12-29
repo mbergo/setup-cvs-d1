@@ -181,13 +181,28 @@ fi
 # Vertex's own login protects the endpoint, so the container runs open (CVS_D1_ALLOW_OPEN=1).
 # The startup check gives the server time to load the model before health checks begin.
 echo "[5/7] uploading model $MODEL_ID"
-gcloud ai models upload --region "$REGION" --project "$PROJECT" --model-id "$MODEL_ID" --display-name "$MODEL_ID" \
-  --container-image-uri "$IMAGE" --container-ports 8000 \
-  --container-predict-route /v1/systemone --container-health-route /health \
-  --container-env-vars CVS_D1_ALLOW_OPEN=1 \
-  --container-startup-probe-exec "curl,-fs,http://localhost:8000/health" \
-  --container-startup-probe-period-seconds "$STARTUP_PERIOD" --container-startup-probe-timeout-seconds 10 \
-  --container-deployment-timeout-seconds 3600
+upload() {
+  gcloud ai models upload --region "$REGION" --project "$PROJECT" --model-id "$MODEL_ID" --display-name "$MODEL_ID" \
+    --container-image-uri "$IMAGE" --container-ports 8000 \
+    --container-predict-route /v1/systemone --container-health-route /health \
+    --container-env-vars CVS_D1_ALLOW_OPEN=1 \
+    --container-startup-probe-exec "curl,-fs,http://localhost:8000/health" \
+    --container-startup-probe-period-seconds "$STARTUP_PERIOD" --container-startup-probe-timeout-seconds 10 \
+    --container-deployment-timeout-seconds 3600
+}
+if ! upload; then
+  # The ready-made image lives in another project. A project that may not pull images from outside itself (an
+  # organization policy) refuses it here. Then the image is built inside this project and the upload is tried again.
+  if [ "$IMAGE" = "$PREBUILT_IMAGE" ]; then
+    echo "the ready-made image was refused; building the image inside $PROJECT instead (20 to 60 min)"
+    IMAGE=$REPO_URL/cvs-d1-gemma:$BASE-$STAMP
+    gcloud builds submit --config deploy/cloudbuild.gemma.yaml --project "$PROJECT" \
+      --substitutions "_IMAGE=$IMAGE,_GEMMA_BASE=$BASE,_GEMMA_REPO=$GEMMA_REPO,_GEMMA_REVISION=$GEMMA_REVISION"
+    upload
+  else
+    exit 1
+  fi
+fi
 
 # --------------------------------------------------------------------------------------- 6. the endpoint
 echo "[6/7] endpoint $NAME"

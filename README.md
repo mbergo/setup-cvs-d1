@@ -120,6 +120,10 @@ Nothing to download from outside Google. The stage prints the image name and mov
 
 Registers the image as a Vertex AI model. You see `Waiting for operation ...` and then `Uploaded Vertex AI model`.
 
+If the project is not allowed to pull images from outside itself (a company policy), this step says
+`the ready-made image was refused; building the image inside ...` and builds the image in your project: 20 to 60
+minutes of build lines, then the upload again. Nothing to do on your side.
+
 ### D6. `[6/7] endpoint` (under 1 min)
 
 Creates the front door. First time: `Created Vertex AI endpoint`. The script then prints `endpoint id` followed by a
