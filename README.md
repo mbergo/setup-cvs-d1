@@ -15,9 +15,9 @@ new, the first section explains it.
 - **The model** is a reader. You give it a text and questions about the text; it answers each question with
   *yes/no*, or by picking one option, and says how sure it is. It never writes paragraphs. It only judges.
 - **The weights** are the model's brain, saved as one big file (16 to 55 GB, depending on the size you choose).
-  Google publishes them for free as **Gemma 4**. We download them once and put them inside our software image.
-- **The base** is which Gemma 4 size you use: `gemma-4-e4b` (small, fast, the default), `gemma-4-12b` (bigger),
-  `gemma-4-26b-a4b` (biggest). All three fit on the machine we use.
+  They are published openly by their maker. We download them once and put them inside our software image.
+- **The base** is which size of the model you use: small (fast, the default), medium or large. All three fit on the
+  machine we use. Their names are in `REFERENCE.md`.
 - **The model is used as published.** No training is involved: the base answers from what it already knows, and on
   the project's test of 398 questions the small base gets 86.9% right that way.
 - **The image** is a box with our software, the weights, and everything they need, built once and reused.
