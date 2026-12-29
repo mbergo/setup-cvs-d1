@@ -1,0 +1,21 @@
+# cvs-d1 LoRA training as a Vertex AI custom job (scripts/vertex/deploy.sh with TRAIN=1).
+# One machine with several GPUs (a4-highgpu-8g: 8 x B200), one base per GPU, all in parallel: deploy/entrypoint-train.sh
+# runs scripts/train/gemma_e4b.sh once per base and copies runs/ and reports/ to the output folder of the bucket.
+# Nothing is baked in: each base is downloaded by the job (the Gemma 4 repos are public, no token).
+FROM nvidia/cuda:12.8.1-cudnn-runtime-ubuntu24.04
+
+ENV DEBIAN_FRONTEND=noninteractive PYTHONUNBUFFERED=1 UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl && rm -rf /var/lib/apt/lists/*
+COPY --from=ghcr.io/astral-sh/uv:0.11 /uv /uvx /usr/local/bin/
+
+WORKDIR /app
+COPY pyproject.toml uv.lock README.md README.pypi.md LICENSE ./
+RUN uv sync --frozen --no-dev --no-install-project --extra train --extra gpu
+COPY src ./src
+COPY scripts/train/gemma_e4b.sh ./scripts/train/gemma_e4b.sh
+COPY data/ova/eval.jsonl ./data/ova/eval.jsonl
+RUN uv sync --frozen --no-dev --extra train --extra gpu
+
+COPY deploy/entrypoint-train.sh /usr/local/bin/entrypoint-train.sh
+RUN chmod +x /usr/local/bin/entrypoint-train.sh scripts/train/gemma_e4b.sh
+ENTRYPOINT ["entrypoint-train.sh"]

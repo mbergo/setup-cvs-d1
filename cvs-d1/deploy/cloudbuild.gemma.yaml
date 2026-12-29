@@ -1,0 +1,25 @@
+# Cloud Build recipe for the serving image (deploy/Dockerfile.gemma). Used by scripts/vertex/deploy.sh:
+#   gcloud builds submit --config deploy/cloudbuild.gemma.yaml \
+#     --substitutions _IMAGE=REGION-docker.pkg.dev/PROJECT/REPO/cvs-d1-gemma:TAG,_GEMMA_BASE=gemma-4-e4b,_GEMMA_REPO=google/gemma-4-E4B-it,_GEMMA_REVISION=SHA
+# The model is downloaded here, once, into the image. Two hours and a 300 GB disk cover the 26B base (about 52 GB of weights).
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args:
+      - build
+      - --file=deploy/Dockerfile.gemma
+      - --build-arg=GEMMA_BASE=${_GEMMA_BASE}
+      - --build-arg=GEMMA_REPO=${_GEMMA_REPO}
+      - --build-arg=GEMMA_REVISION=${_GEMMA_REVISION}
+      - --tag=${_IMAGE}
+      - .
+images:
+  - ${_IMAGE}
+timeout: 7200s
+options:
+  machineType: E2_HIGHCPU_8
+  diskSizeGb: 300
+substitutions:
+  _GEMMA_BASE: gemma-4-e4b
+  _GEMMA_REPO: google/gemma-4-E4B-it
+  _GEMMA_REVISION: 4ecc2ba63bcac23ba4a767fc87025b1450f84c9c
+  _IMAGE: set-me-with---substitutions

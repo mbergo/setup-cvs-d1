@@ -1,0 +1,42 @@
+# cvs-d1 server on a Gemma 4 base, one NVIDIA GPU: Jev's decisions API, no Qwen weights.
+#   docker build -f deploy/Dockerfile.gemma -t cvs-d1-gemma .                       # Gemma 4 E4B (24 GB GPU is enough)
+#   docker build -f deploy/Dockerfile.gemma --build-arg GEMMA_BASE=gemma-4-12b \
+#       --build-arg GEMMA_REPO=google/gemma-4-12B-it --build-arg GEMMA_REVISION=<sha> -t cvs-d1-gemma-12b .
+#   docker run --gpus all -p 8000:8000 -e CVS_D1_API_KEYS=my-key cvs-d1-gemma
+#   docker run --gpus all -p 8000:8000 -e CVS_D1_API_KEYS=my-key -v $PWD/runs/gemma_e4b/adapter:/adapter:ro cvs-d1-gemma
+# The base is downloaded at build time (the Gemma 4 repos are public, no token) and baked in; the container runs offline
+# (HF_HUB_OFFLINE=1), so a cold start is the model load only. A LoRA trained with scripts/train/gemma_e4b.sh is mounted at
+# /adapter, or fetched from ADAPTER_URI (gs://...) at start; without one it serves the bare base. The server refuses to
+# start without CVS_D1_API_KEYS (CVS_D1_ALLOW_OPEN=1 overrides, for a private network or behind Vertex AI's own login).
+FROM nvidia/cuda:12.8.1-cudnn-runtime-ubuntu24.04
+
+ENV DEBIAN_FRONTEND=noninteractive PYTHONUNBUFFERED=1 UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy HF_HOME=/models
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl && rm -rf /var/lib/apt/lists/*
+COPY --from=ghcr.io/astral-sh/uv:0.11 /uv /uvx /usr/local/bin/
+
+WORKDIR /app
+COPY pyproject.toml uv.lock README.md README.pypi.md LICENSE ./
+RUN uv sync --frozen --no-dev --no-install-project --extra serve --extra gpu
+COPY src ./src
+RUN uv sync --frozen --no-dev --extra serve --extra gpu
+
+# Which base: the cvs-d1 alias (what `cvs-d1 serve --base` takes), its Hugging Face repo, and the revision to bake.
+# The defaults are Gemma 4 E4B at the revision the numbers in reports/competitors/eval_local were measured on.
+# The build fails if the repo's main branch moved past GEMMA_REVISION: review the new revision, then update it.
+ARG GEMMA_BASE=gemma-4-e4b
+ARG GEMMA_REPO=google/gemma-4-E4B-it
+ARG GEMMA_REVISION=4ecc2ba63bcac23ba4a767fc87025b1450f84c9c
+RUN uv run --no-sync python -c "\
+from huggingface_hub import snapshot_download, HfApi; \
+assert HfApi().model_info('${GEMMA_REPO}').sha == '${GEMMA_REVISION}', 'main moved: review the new revision, then update GEMMA_REVISION'; \
+snapshot_download('${GEMMA_REPO}')"
+ENV CVS_D1_BASE=${GEMMA_BASE}
+
+COPY deploy/entrypoint-gemma.sh /usr/local/bin/entrypoint-gemma.sh
+RUN chmod +x /usr/local/bin/entrypoint-gemma.sh && useradd --create-home --uid 10001 cvsd1 && chown -R cvsd1 /app /models
+USER cvsd1
+ENV HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 PORT=8000
+
+EXPOSE 8000
+HEALTHCHECK --interval=30s --timeout=5s --start-period=300s CMD curl -fs localhost:${PORT}/health || exit 1
+ENTRYPOINT ["entrypoint-gemma.sh"]

@@ -1,0 +1,15 @@
+# the images need pyproject.toml, uv.lock, the two READMEs, LICENSE, src/ and weights/cvs_d1_4b only;
+# the training image (deploy/Dockerfile.train) also takes the training script and the 398-question preflight set
+*
+!pyproject.toml
+!uv.lock
+!README.md
+!README.pypi.md
+!LICENSE
+!deploy/entrypoint-gemma.sh
+!deploy/entrypoint-train.sh
+!scripts/train/gemma_e4b.sh
+!data/ova/eval.jsonl
+!src/
+!weights/cvs_d1_4b/
+**/__pycache__

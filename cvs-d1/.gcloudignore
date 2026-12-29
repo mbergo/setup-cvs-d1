@@ -1,0 +1,12 @@
+# What `gcloud builds submit` leaves out of the upload: everything git ignores, git itself, and what no image needs
+# (the images take pyproject.toml, uv.lock, the READMEs, LICENSE, src/, deploy/, scripts/train/ and data/ova/eval.jsonl).
+#!include:.gitignore
+.git
+reports/
+website/
+docs/
+tests/
+data/*
+!data/ova/
+data/ova/*
+!data/ova/eval.jsonl
